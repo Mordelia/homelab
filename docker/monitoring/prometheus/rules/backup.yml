@@ -1,0 +1,41 @@
+groups:
+  - name: homelab-backup
+    interval: 60s
+    rules:
+      # Last nightly backup run failed (see /var/log/homelab-backup.log on the machine)
+      - alert: BackupFailed
+        expr: homelab_backup_last_status == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup {{ $labels.backup }} FAILED, check /var/log/homelab-backup.log on {{ $labels.machine }}"
+
+      # No successful backup for more than 36h (nightly job missed or failing)
+      - alert: BackupTooOld
+        expr: time() - homelab_backup_last_success_timestamp_seconds > 36 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup {{ $labels.backup }}: last success {{ $value | humanizeDuration }} ago"
+
+      # Backup metrics disappeared (script removed, node-exporter textfile broken...)
+      - alert: BackupMetricsMissing
+        expr: |
+          absent(homelab_backup_last_success_timestamp_seconds{backup="nas-to-pb"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pb-to-nas"})
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backup metrics missing for nas-to-pb or pb-to-nas"
+
+      # Weekly retention/check on the receiving side failed
+      - alert: BackupPruneFailed
+        expr: homelab_backup_prune_status == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Weekly prune/check of backup repo {{ $labels.backup }} failed on {{ $labels.machine }}"

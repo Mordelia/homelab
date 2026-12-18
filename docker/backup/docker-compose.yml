@@ -1,0 +1,12 @@
+# restic REST server receiving the other machine's backups (append-only: the client cannot delete)
+services:
+  rest-server:
+    image: restic/rest-server
+    container_name: rest-server
+    environment:
+      - OPTIONS=--append-only --private-repos
+    volumes:
+      - /path/to/backups/rest:/data
+    ports:
+      - "xxxx:8000"
+    restart: unless-stopped

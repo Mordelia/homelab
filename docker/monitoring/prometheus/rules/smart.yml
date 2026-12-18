@@ -1,0 +1,30 @@
+groups:
+  - name: homelab-smart
+    interval: 60s
+    rules:
+      # Disk SMART self-assessment reports failure
+      - alert: SmartDiskFailing
+        expr: smartctl_device_smart_status == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SMART: disk {{ $labels.device }} on {{ $labels.machine }} reports FAILING health"
+
+      # Bad sectors appeared (all disks are at 0 as of 2026-12-18)
+      - alert: SmartBadSectors
+        expr: smartctl_device_attribute{attribute_value_type="raw", attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable|Reported_Uncorrect"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SMART: {{ $labels.attribute_name }} = {{ $value }} on {{ $labels.device }} ({{ $labels.machine }}), back up and plan replacement"
+
+      # Disk too hot
+      - alert: DiskTooHot
+        expr: smartctl_device_temperature{temperature_type="current"} > 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.device }} on {{ $labels.machine }} at {{ $value }}°C"

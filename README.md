@@ -23,7 +23,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **OpenMediaVault** | Base OS | — (infra) |
 | **Portainer CE** | Running (launched via `docker run`, `portainer_data` volume) | Mention only, no compose |
 | **Nginx Proxy Manager** | Running | `docker/nginx/` |
-| **Nextcloud** | Running (2 containers) | `docker/nextcloud/` |
+| **Nextcloud** | Running (2 containers, image pinned to major 35) | `docker/nextcloud/` |
 | **Homer** | Running | `docker/homer/` |
 | **Glance** | Running | `docker/glance/` (compose + `.env.example`, config not versioned) |
 | **Diun** | Running | `docker/diun/` |
@@ -32,31 +32,40 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Speedtest Tracker** | Running | `docker/speedtest-tracker/` |
 | **Wiki.js** | Running (2 containers) | `docker/wikijs/` |
 | **Vert / Vertd** | Running | `docker/vert/` |
-| **Monitoring** (Prometheus, Grafana, Alertmanager, cAdvisor, Node Exporter, Blackbox, Uptime Kuma) | Running (Alertmanager with default config, no versioned rules) | `docker/monitoring/` |
+| **Monitoring** (Prometheus, Grafana, Alertmanager → Discord, cAdvisor, Node Exporter, Blackbox incl. Pi-hole DNS probes, smartctl-exporter, Uptime Kuma) | Running (rules: base, SMART, backups) | `docker/monitoring/` |
+| **Backups** (restic REST server, append-only, receives the small machine's backups) | Running, nightly | `docker/backup/` |
 | **NetAlertX** | Running | `docker/netalertx/` |
-| **Plex** | Running | Mention only, no compose |
+| **Plex** | Running natively (Debian package, not Docker) | Mention only |
 | **WireGuard** | Running | Mention only (sensitive confs/keys, not versioned) |
 
 ## 📡 Small machine — Pi-hole + home automation (Debian 13)
 
 | Service | Observed state | In this repo |
 |----------|---------------|-------------|
-| **Pi-hole** | Running | `docker/pihole/` |
+| **Pi-hole + Unbound** (recursive resolver, DNSSEC, no Google upstream) | Running | `docker/pihole/` |
 | **Home Assistant** | Running (`network_mode: host`) | `docker/homeassistant/` |
 | **Whisper** (wyoming-whisper, FR voice for HA) | Running | `docker/whisper/` |
 | **Portainer Agent** | Running (managed by the main Portainer) | Mention only |
+| **Monitoring agents** (cAdvisor, smartctl-exporter, scraped by the NAS) | Running | `docker/monitoring-agent/` |
+| **Diun** (own instance, same Discord webhook) | Running | `docker/diun-small/` |
+| **Backups** (restic REST server, receives the NAS backups) | Running, nightly | `docker/backup/` |
 
 ## 📁 Repository Structure
 ```
 homelab/
 ├── docker/
+│ ├── backup/
+│ │ └── scripts/
 │ ├── diun/
+│ ├── diun-small/
 │ ├── glance/
 │ ├── homeassistant/
 │ ├── homer/
 │ │ └── homer_data/
 │ ├── monitoring/
+│ │ ├── blackbox/
 │ │ └── prometheus/
+│ ├── monitoring-agent/
 │ ├── netalertx/
 │ ├── nextcloud/
 │ ├── nginx/
@@ -78,6 +87,17 @@ cd docker/<service_name>
 docker compose up -d
 ```
 First copy `.env.example` files to `.env` and fill in the real values locally (never committed).
+
+## 💾 Backups
+Each machine backs up to the other one every night with **restic**, through a REST server in **append-only** mode (a compromised client cannot delete its own backups).
+
+| Job | When | Content |
+|----------|---------------|-------------|
+| NAS → small machine | 02:30 | DB dumps (Nextcloud, Wiki.js), Docker volumes, compose dirs, WireGuard config, Nextcloud data |
+| Small machine → NAS | 03:00 | Home Assistant config (+ consistent SQLite copy), compose dirs, Pi-hole config |
+| Retention (receiving side) | Sunday 05:00 | 7 daily, 4 weekly, 6 monthly + `restic check` |
+
+Scripts are in `docker/backup/scripts/` (installed in `/usr/local/sbin/`), secrets live in `/root/.backup/` on each machine (never committed). Status is exported to node-exporter and alerts go to Discord (`docker/monitoring/prometheus/rules/backup.yml`).
 
 ## 🚀 Future Improvements
 - Set up Jellyfin

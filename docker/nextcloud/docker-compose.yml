@@ -13,7 +13,7 @@ services:
       - db_data:/var/lib/mysql
 
   app:
-    image: nextcloud:latest
+    image: nextcloud:35  # pinned major: Nextcloud cannot skip major versions
     restart: unless-stopped
     ports:
       - xxxx:80

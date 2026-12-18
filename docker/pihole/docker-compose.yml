@@ -11,6 +11,30 @@ services:
       TZ: 'Europe/Paris'
       FTLCONF_webserver_api_password: 'xxxxxxxx'
       FTLCONF_dns_listeningMode: 'all'
+      # Upstream = local Unbound (recursive, DNSSEC-validating) instead of Google
+      FTLCONF_dns_upstreams: '172.31.53.2#53'
+      FTLCONF_dns_dnssec: 'true'
+      # Hide infra clients (NAS health checks, PB itself) from dashboard stats only; they are still filtered
+      FTLCONF_webserver_api_excludeClients: 'x.x.x.x;x.x.x.x;127.0.0.1'
     volumes:
       - './etc-pihole:/etc/pihole'
     restart: unless-stopped
+    depends_on:
+      - unbound
+    networks:
+      - dns
+
+  # Recursive resolver: asks root/TLD/authoritative servers directly, validates DNSSEC
+  unbound:
+    container_name: unbound
+    image: klutchell/unbound:latest
+    restart: unless-stopped
+    networks:
+      dns:
+        ipv4_address: 172.31.53.2
+
+networks:
+  dns:
+    ipam:
+      config:
+        - subnet: 172.31.53.0/24

@@ -59,6 +59,53 @@ scrape_configs:
       - target_label: __address__
         replacement: "blackbox-exporter:9115"
 
+  # Containers of the small machine (docker/monitoring-agent/)
+  - job_name: cadvisor-small
+    static_configs:
+      - targets: ["example.local:xxxx"]
+        labels:
+          machine: "small"
+
+  # Disk SMART health, both machines
+  - job_name: smartctl
+    static_configs:
+      - targets: ["smartctl-exporter:9633"]
+        labels:
+          machine: "nas"
+      - targets: ["example.local:xxxx"]
+        labels:
+          machine: "small"
+
+  # Pi-hole DNS probe (dns_lan, see blackbox/blackbox.yml)
+  - job_name: blackbox-dns-lan
+    metrics_path: /probe
+    params:
+      module: [dns_lan]
+    static_configs:
+      - targets: ["example.local:53"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: "blackbox-exporter:9115"
+
+  # Pi-hole DNS probe (dns_external, see blackbox/blackbox.yml)
+  - job_name: blackbox-dns-external
+    metrics_path: /probe
+    params:
+      module: [dns_external]
+    static_configs:
+      - targets: ["example.local:53"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: "blackbox-exporter:9115"
+
   - job_name: docker-containers
     docker_sd_configs:
       - host: unix:///var/run/docker.sock

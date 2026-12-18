@@ -20,3 +20,5 @@ receivers:
       - webhook_url: "http://example.local"
         send_resolved: true
         title: "Homelab alert"
+        # Distinct sender name: same webhook as Diun, but alerts no longer appear as "Diun"
+        username: "Homelab Alertes"

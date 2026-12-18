@@ -12,7 +12,7 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
     ports:
       - "xxxx:9090"
-    restart: unless-stopped
+    restart: always
 
   grafana:
     image: grafana/grafana
@@ -62,6 +62,8 @@ services:
       - "--path.procfs=/host/proc"
       - "--path.sysfs=/host/sys"
       - "--path.rootfs=/host/rootfs"
+      # Backup scripts write their status here (see docker/backup/)
+      - "--collector.textfile.directory=/host/rootfs/var/lib/node_exporter/textfile"
     ports:
       - "xxxx:9100"
     restart: unless-stopped
@@ -69,8 +71,20 @@ services:
   blackbox-exporter:
     image: prom/blackbox-exporter
     container_name: blackbox-exporter
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
     ports:
       - "xxxx:9115"
+    restart: unless-stopped
+
+  # Disk SMART health (alerts in prometheus/rules/smart.yml)
+  smartctl-exporter:
+    image: prometheuscommunity/smartctl-exporter
+    container_name: smartctl-exporter
+    privileged: true
+    user: root
+    ports:
+      - "xxxx:9633"
     restart: unless-stopped
 
   uptime-kuma:
