@@ -9,7 +9,7 @@ services:
       - "xx:443/tcp"
     environment:
       TZ: 'Europe/Paris'
-      FTLCONF_webserver_api_password: 'xxxxxxxx'
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD}  # from .env (never commit)
       FTLCONF_dns_listeningMode: 'all'
       # Upstream = local Unbound (recursive, DNSSEC-validating) instead of Google
       FTLCONF_dns_upstreams: '172.31.53.2#53'
