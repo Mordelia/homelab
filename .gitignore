@@ -14,6 +14,8 @@
 **/pterodactyl/panel/
 **/pterodactyl/wings/
 **/pterodactyl/panel.sql*
+**/scanopy/data/
+**/scanopy/scanopy.sql*
 **/etc-pihole/
 **/whisper-data/
 **/nextcloud_data/

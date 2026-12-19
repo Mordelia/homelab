@@ -39,6 +39,8 @@
               url: http://example.local
             - title: Dozzle
               url: http://example.local
+            - title: Scanopy
+              url: http://example.local
 
     - size: full
       widgets:
@@ -77,6 +79,8 @@
                 - title: OpenMediaVault
                   url: http://example.local
                 - title: NetAlertX
+                  url: http://example.local
+                - title: Scanopy
                   url: http://example.local
             - title: Data
               links:

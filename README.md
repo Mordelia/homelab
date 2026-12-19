@@ -39,6 +39,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Backups** (restic REST server, append-only, receives the small machine's backups) | Running, nightly | `docker/backup/` |
 | **NetAlertX** (LAN scan, Discord alert when an unknown device appears) | Running | `docker/netalertx/` |
 | **Pterodactyl** (game server panel, runs the Terraria servers on demand) | Running (4 containers) | `docker/pterodactyl/` |
+| **Scanopy** (map of the network, containers and services, daily scan) | Running (3 containers) | `docker/scanopy/` |
 | **Plex** | Running natively (Debian package, not Docker) | Mention only |
 | **WireGuard** | Running | Mention only (sensitive confs/keys, not versioned) |
 
@@ -90,6 +91,7 @@ homelab/
 │ ├── portracker-small/
 │ ├── posterizarr/
 │ ├── pterodactyl/
+│ ├── scanopy/
 │ ├── speedtest-tracker/
 │ ├── vert/
 │ ├── whisper/

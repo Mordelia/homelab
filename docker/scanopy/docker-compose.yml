@@ -1,0 +1,75 @@
+# Scanopy: draws the map of the network, the containers and the services, and keeps it up to date
+services:
+  server:
+    image: ghcr.io/scanopy/scanopy/server:latest
+    container_name: scanopy
+    ports:
+      - "xxxx:60072"
+    environment:
+      SCANOPY_LOG_LEVEL: info
+      SCANOPY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/scanopy
+      SCANOPY_WEB_EXTERNAL_PATH: /app/static
+      SCANOPY_PUBLIC_URL: ${SCANOPY_PUBLIC_URL}
+      SCANOPY_DISABLE_REGISTRATION: ${SCANOPY_DISABLE_REGISTRATION}   # false only to create the first account
+      SCANOPY_INTEGRATED_DAEMON_URL: http://host.docker.internal:60073
+    volumes:
+      - ./data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      daemon:
+        condition: service_started
+    mem_limit: 1g
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: scanopy-db
+    environment:
+      POSTGRES_DB: scanopy
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+    restart: unless-stopped
+
+  daemon:
+    image: ghcr.io/scanopy/scanopy/daemon:latest
+    container_name: scanopy-daemon
+    network_mode: host                # Required to see the LAN
+    cap_add:                          # Instead of privileged: true
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      SCANOPY_LOG_LEVEL: info
+      SCANOPY_SERVER_URL: http://127.0.0.1:xxxx
+      SCANOPY_INTERFACES: ${SCANOPY_INTERFACES}   # LAN only, not the Docker bridges
+      SCANOPY_BIND_ADDRESS: 172.17.0.1            # Docker host gateway, not reachable from the LAN
+    volumes:
+      - daemon_config:/root/.config/scanopy/daemon
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://172.17.0.1:60073/api/health || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+    mem_limit: 1g
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  daemon_config:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.x.x.0/24

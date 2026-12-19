@@ -47,6 +47,11 @@ services:
         url: "http://example.local"
         target: "_blank"
 
+      - name: "Scanopy"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/scanopy.png"
+        url: "http://example.local"
+        target: "_blank"
+
 
   - name: "Monitoring"
     icon: "fas fa-chart-line"
