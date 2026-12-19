@@ -1,0 +1,39 @@
+groups:
+  - name: homelab-updates
+    interval: 60s
+    rules:
+      # apt updates waiting for more than 30 days
+      - alert: UpdatesPendingTooLong
+        expr: homelab_apt_pending > 0 and (time() - homelab_apt_pending_since_seconds) > 30 * 86400
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: {{ $value }} apt packages pending for more than 30 days"
+
+      # A reboot has been required for more than 30 days
+      - alert: RebootPendingTooLong
+        expr: homelab_reboot_required == 1 and (time() - homelab_reboot_required_since_seconds) > 30 * 86400
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: reboot required for more than 30 days"
+
+      # The daily status job stopped reporting (cron or script broken)
+      - alert: StatusReportMissing
+        expr: time() - push_time_seconds{job="homelab_status"} > 3 * 86400
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: no update status for 3 days, check ~/homelab-status.log"
+
+      # Weekly docker image cleanup failed
+      - alert: DockerCleanupFailed
+        expr: homelab_docker_cleanup_status == 0
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: docker image cleanup failed, check ~/homelab-status.log"

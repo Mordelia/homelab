@@ -1,0 +1,12 @@
+{
+  "services": "~/docker/services.yml",
+  "backup_dir": "~/docker/.services-backup",
+  "npm": {"url": "http://127.0.0.1:xxxx", "credentials": "~/.config/homelab-npm.json", "access_list": "Home"},
+  "pihole": {"url": "http://192.168.x.x", "ip": "192.168.x.x", "env": "~/docker/glance/.env", "proxy_ip": "192.168.x.x"},
+  "homer": "~/docker/homer/homer_data/config.yml",
+  "glance": "~/docker/glance/config/home.yml",
+  "kuma": {"container": "uptime-kuma", "db": "/app/data/kuma.db",
+           "groups": {"192.168.x.x": "NAS"}},
+  "prometheus_targets": "~/docker/monitoring/prometheus/targets/blackbox-http.json",
+  "extra_probes": []
+}

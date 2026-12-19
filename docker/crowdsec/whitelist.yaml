@@ -1,0 +1,10 @@
+name: homelab/whitelist
+description: "Never ban the LAN, the VPN, Docker networks or our own public IP"
+whitelist:
+  reason: "homelab"
+  ip:
+    - "x.x.x.x" # own public IP (never commit the real one)
+  cidr:
+    - "192.168.0.0/16"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"

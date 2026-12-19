@@ -1,0 +1,5 @@
+filenames:
+  - /npm-logs/proxy-host-*_access.log
+  - /npm-logs/fallback*_access.log
+labels:
+  type: nginx-proxy-manager

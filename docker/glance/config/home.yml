@@ -37,6 +37,8 @@
               url: http://example.local
             - title: Portracker
               url: http://example.local
+            - title: Dozzle
+              url: http://example.local
 
     - size: full
       widgets:
@@ -57,6 +59,8 @@
                 - title: Uptime Kuma
                   url: http://example.local
                 - title: cAdvisor
+                  url: http://example.local
+                - title: Dozzle
                   url: http://example.local
             - title: Infrastructure
               links:
@@ -87,8 +91,6 @@
                 - title: Speedtest Tracker
                   url: http://example.local
                 - title: Vert
-                  url: http://example.local
-                - title: CouchDB
                   url: http://example.local
 
     - size: small

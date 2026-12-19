@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Homelab housekeeping, no root needed (docker group only), stdlib only.
+
+  homelab-status status    daily: pending apt/docker updates and reboots -> Pushgateway
+  homelab-status cleanup   weekly: remove unused images that a registry can give back
+                           (never containers or volumes; --dry-run to only list)
+  homelab-status report    weekly, NAS only: summary on Discord (--dry-run to print)
+"""
+import glob, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+
+CONF = json.load(open(os.path.expanduser("~/.config/homelab-status.json")))
+MACHINE = CONF["machine"]
+STATE = os.path.expanduser("~/.local/state/homelab-status.json")
+KEEP = ("restic/restic",)  # used by the nightly backups through "docker run --rm"
+ACCEPT = ", ".join(("application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.list.v2+json",
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json"))
+DRY = "--dry-run" in sys.argv
+
+
+def sh(*cmd):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True,
+                          env={**os.environ, "LC_ALL": "C"}).stdout
+
+
+def push(job, metrics):
+    body, typed = "", set()
+    for m in metrics:
+        name = re.split("[{ ]", m)[0]
+        body += ("" if name in typed else f"# TYPE {name} gauge\n") + m + "\n"
+        typed.add(name)
+    if DRY:
+        print(body)
+        return
+    req = urllib.request.Request(f"{CONF['pushgateway']}/metrics/job/{job}/machine/{MACHINE}",
+                                 body.encode(), method="PUT")
+    urllib.request.urlopen(req, timeout=15).close()
+
+
+# ---------- registries ----------
+def split_ref(ref):
+    """'redis:7' -> (registry host, repository, tag or digest)"""
+    ref, _, digest = ref.partition("@")
+    tag = "latest"
+    if ":" in ref.rsplit("/", 1)[-1]:
+        ref, tag = ref.rsplit(":", 1)
+    first, _, rest = ref.partition("/")
+    if rest and ("." in first or ":" in first or first == "localhost"):
+        host, repo = first, rest
+    else:
+        host, repo = "docker.io", ref
+    if host == "docker.io":
+        host = "registry-1.docker.io"
+        repo = repo if "/" in repo else "library/" + repo
+    return host, repo, digest or tag
+
+
+def remote_digest(ref):
+    """Digest currently served by the registry; None if it does not have the image."""
+    host, repo, tag = split_ref(ref)
+    url, headers = f"https://{host}/v2/{repo}/manifests/{tag}", {"Accept": ACCEPT}
+    for _ in range(2):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers, method="HEAD"), timeout=20) as r:
+                return r.headers.get("Docker-Content-Digest")
+        except urllib.error.HTTPError as e:
+            auth = dict(re.findall(r'(\w+)="([^"]*)"', e.headers.get("WWW-Authenticate", "")))
+            if e.code != 401 or "Authorization" in headers or "realm" not in auth:
+                return None
+            q = urllib.parse.urlencode({"service": auth.get("service", ""), "scope": f"repository:{repo}:pull"})
+            try:
+                with urllib.request.urlopen(f"{auth['realm']}?{q}", timeout=20) as t:
+                    tok = json.load(t)
+            except (OSError, ValueError):
+                return None
+            headers["Authorization"] = "Bearer " + (tok.get("token") or tok.get("access_token") or "")
+        except OSError:
+            return None
+    return None
+
+
+def containers():
+    ids = sh("docker", "ps", "-aq").split()
+    return json.loads(sh("docker", "inspect", *ids)) if ids else []
+
+
+def images():
+    ids = sorted(set(sh("docker", "images", "-q", "--no-trunc").split()))
+    return json.loads(sh("docker", "image", "inspect", *ids)) if ids else []
+
+
+# ---------- status ----------
+def status():
+    now = time.time()
+    try:
+        state = json.load(open(STATE))
+    except (OSError, ValueError):
+        state = {}
+
+    apt = len(re.findall(r"^Inst ", sh("apt-get", "-s", "-o", "Debug::NoLocking=1", "dist-upgrade"), re.M))
+
+    flag = "/var/run/reboot-required"
+    kernels = [p[len("/boot/vmlinuz-"):] for p in glob.glob("/boot/vmlinuz-*")]
+    newest = subprocess.run(["sort", "-V"], input="\n".join(kernels), capture_output=True,
+                            text=True).stdout.split()[-1:] if kernels else []
+    reboot = os.path.exists(flag) or bool(newest and newest[0] != os.uname().release)
+
+    def since(key, active, start=now):
+        state[key] = (state.get(key) or start) if active else 0
+        return state[key]
+    apt_since = since("apt_since", apt > 0)
+    reboot_since = since("reboot_since", reboot, os.path.getmtime(flag) if os.path.exists(flag) else now)
+
+    by_id = {i["Id"]: i for i in images()}
+    outdated, checked = set(), {}
+    for c in containers():
+        img = by_id.get(c["Image"])
+        if not c["State"]["Running"] or not img:
+            continue
+        ref = c["Config"]["Image"]
+        if re.fullmatch(r"(sha256:)?[0-9a-f]{12,64}", ref):
+            if not img.get("RepoTags"):
+                continue
+            ref = img["RepoTags"][0]
+        if ref not in checked:
+            checked[ref] = remote_digest(ref)
+        local = {d.split("@")[1] for d in img.get("RepoDigests") or []}
+        if checked[ref] and local and checked[ref] not in local:
+            outdated.add((c["Name"].lstrip("/"), ref))
+
+    m = [f"homelab_apt_pending {apt}",
+         f"homelab_apt_pending_since_seconds {apt_since:.0f}",
+         f"homelab_reboot_required {int(reboot)}",
+         f"homelab_reboot_required_since_seconds {reboot_since:.0f}",
+         f"homelab_docker_updates {len(outdated)}"]
+    if outdated:
+        m += [f'homelab_docker_update_available{{name="{n}",image="{r}"}} 1' for n, r in sorted(outdated)]
+    # Optional: last success of a backup that only writes a log file
+    log = os.path.expanduser(CONF.get("backup_log", ""))
+    if log and os.path.exists(log):
+        done = re.findall(r"^(\S+) === done (\S+)", open(log, errors="replace").read(), re.M)
+        if done:
+            m.append(f'homelab_userbackup_last_success_timestamp_seconds{{backup="{done[-1][1]}"}} '
+                     f"{datetime.fromisoformat(done[-1][0]).timestamp():.0f}")
+    print(f"{datetime.now():%F %T} status: apt={apt} reboot={reboot} docker_updates={len(outdated)} "
+          f"checked={sum(1 for v in checked.values() if v)}/{len(checked)}")
+    push("homelab_status", m)
+    if DRY:
+        return
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    json.dump(state, open(STATE, "w"))
+
+
+# ---------- cleanup ----------
+def cleanup():
+    used = {c["Image"] for c in containers()}
+    freed, removed, ok = 0, 0, 1
+    for img in images():
+        tags, digests = img.get("RepoTags") or [], img.get("RepoDigests") or []
+        name = (tags or digests or [img["Id"][:19]])[0]
+        if img["Id"] in used or any(k in r for r in tags + digests for k in KEEP):
+            continue
+        refs = tags or digests
+        if not refs or not all(remote_digest(r) for r in refs):
+            print(f"{datetime.now():%F %T} keep {name}: not found in a registry (local build?)")
+            continue
+        print(f"{datetime.now():%F %T} {'would remove' if DRY else 'remove'} {name} ({img['Size'] / 1e6:.0f} MB)")
+        if not DRY:
+            r = subprocess.run(["docker", "rmi", *refs], capture_output=True, text=True)
+            if r.returncode:
+                print("  " + r.stderr.strip())
+                ok = 0
+                continue
+        freed += img["Size"]
+        removed += 1
+    push("homelab_cleanup", [f"homelab_docker_cleanup_status {ok}",
+                             f"homelab_docker_cleanup_removed_images {removed}",
+                             f"homelab_docker_cleanup_freed_bytes {freed}"])
+
+
+# ---------- report ----------
+def prom(query):
+    url = f"{CONF['prometheus']}/api/v1/query?" + urllib.parse.urlencode({"query": query})
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return [(x["metric"], float(x["value"][1])) for x in json.load(r)["data"]["result"]]
+
+
+def report():
+    now, warn = time.time(), False
+    names = CONF["names"]
+
+    def flag(good):
+        nonlocal warn
+        warn |= not good
+        return "✅" if good else "⚠️"
+
+    def lines(rows, empty):
+        return "\n".join(rows) if rows else flag(False) + " " + empty
+
+    fields = []
+    b = []
+    seen = {}
+    for m, v in prom("homelab_backup_last_success_timestamp_seconds or homelab_userbackup_last_success_timestamp_seconds"):
+        seen[m["backup"]] = v
+    for name in CONF["backups"]:
+        h = (now - seen[name]) / 3600 if name in seen else None
+        b.append(f"{flag(h is not None and h < 36)} {name} : " + ("aucune donnée" if h is None else f"il y a {h:.0f} h"))
+    fields.append(("💾 Sauvegardes", "\n".join(b)))
+
+    d = []
+    for m, v in sorted(prom('100 * (1 - node_filesystem_avail_bytes{fstype="ext4",mountpoint!="/var/lib/docker"}'
+                            ' / node_filesystem_size_bytes)'), key=lambda x: -x[1]):
+        label = CONF["mounts"].get(m["mountpoint"], m["mountpoint"])
+        d.append(f"{flag(v < 85)} {names.get(m['machine'], m['machine'])} {label} : {v:.0f} %")
+    fields.append(("💽 Disques", lines(d, "aucune donnée")))
+
+    smart = prom("smartctl_device_smart_status")
+    bad = [f"{names.get(m['machine'])} {m['device']}" for m, v in smart if v != 1]
+    fields.append(("🩺 SMART", f"{flag(bool(smart) and not bad)} " + (", ".join(bad) if bad else f"{len(smart)} disques sains" if smart else "aucune donnée")))
+
+    apt = {m["machine"]: v for m, v in prom("homelab_apt_pending")}
+    rb = {m["machine"]: v for m, v in prom("homelab_reboot_required")}
+    rs = {m["machine"]: v for m, v in prom("homelab_reboot_required_since_seconds")}
+    boot = {m["machine"]: v for m, v in prom("node_boot_time_seconds")}
+    fresh = {m["machine"]: v for m, v in prom('push_time_seconds{job="homelab_status"}')}
+    s = []
+    for k, n in names.items():
+        if now - fresh.get(k, 0) > 3 * 86400:
+            s.append(f"{flag(False)} {n} : pas de relevé récent")
+            continue
+        t = f"{apt.get(k, 0):.0f} paquet(s) en attente"
+        if rb.get(k):
+            t += f", redémarrage demandé depuis {(now - rs[k]) / 86400:.0f} j"
+        if k in boot:
+            t += f", allumé depuis {(now - boot[k]) / 86400:.0f} j"
+        s.append(f"{flag(not apt.get(k) and not rb.get(k))} {n} : {t}")
+    fields.append(("📦 Système", "\n".join(s)))
+
+    u = {}
+    for m, _ in prom("homelab_docker_update_available"):
+        u.setdefault(m["machine"], []).append(m["name"])
+    fields.append(("🐳 Mises à jour Docker", "\n".join(
+        f"• {names.get(k, k)} : {', '.join(sorted(v))}" for k, v in u.items())[:1000] or "✅ tout est à jour"))
+
+    c = [f"{flag(v > 15)} {m['instance'].split(':')[0]} : {v:.0f} j" for m, v in prom("(probe_ssl_earliest_cert_expiry{job=\"blackbox-tls\"} - time()) / 86400")]
+    fields.append(("🔒 Certificats HTTPS", lines(c, "aucune donnée")))
+
+    if CONF.get("crowdsec"):
+        try:
+            raw = sh("docker", "exec", "crowdsec", "cscli", "alerts", "list", "--since", "168h", "--limit", "0", "-o", "json")
+            caught = {x["source"].get("value") for x in json.loads(raw) or []}
+            blocked = int(sh("docker", "exec", "nginxproxymanager", "sh", "-c",
+                             "wc -l < /data/nginx/custom/crowdsec_ips.txt"))
+            fields.append(("🛡️ CrowdSec", f"{flag(blocked > 0)} {len(caught)} scanner(s) repéré(s) cette semaine, "
+                                          f"{blocked} adresses bloquées"))
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            fields.append(("🛡️ CrowdSec", f"{flag(False)} ne répond pas"))
+
+    al = sorted({m["alertname"] for m, _ in prom('ALERTS{alertstate="firing"}')})
+    freed = sum(v for _, v in prom("homelab_docker_cleanup_freed_bytes"))
+    fields.append(("🚨 Alertes en cours", f"{flag(not al)} " + (", ".join(al) or "aucune")))
+    fields.append(("🧹 Nettoyage Docker", f"{freed / 1e9:.1f} Go libérés au dernier passage"))
+
+    title = "Résumé du homelab : " + ("à regarder ⚠️" if warn else "tout va bien ✅")
+    if DRY:
+        print(title, *(f"\n## {k}\n{v}" for k, v in fields), sep="\n")
+        return
+    hook = re.search(r"webhook_url:\s*[\"']?([^\"'\s]+)", open(os.path.expanduser(CONF["webhook_from"])).read()).group(1)
+    body = {"username": "Homelab Résumé", "embeds": [{
+        "title": title, "color": 0xE67E22 if warn else 0x2ECC71,
+        "fields": [{"name": k, "value": v[:1024]} for k, v in fields],
+        "footer": {"text": f"Semaine du {datetime.now():%d/%m/%Y}"}}]}
+    req = urllib.request.Request(hook, json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "User-Agent": "homelab-status/1.0"})
+    urllib.request.urlopen(req, timeout=20).close()
+    print(f"{datetime.now():%F %T} report sent")
+
+
+if __name__ == "__main__":
+    {"status": status, "cleanup": cleanup, "report": report}[sys.argv[1]]()

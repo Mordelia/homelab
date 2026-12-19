@@ -1,0 +1,12 @@
+groups:
+  - name: homelab-certs
+    interval: 60s
+    rules:
+      # Let's Encrypt renews 30 days before expiry: under 15 days, renewal is broken
+      - alert: CertificateExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 < 15
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTPS certificate of {{ $labels.instance }} expires in {{ $value | printf \"%.0f\" }} days, check Nginx Proxy Manager"

@@ -1,0 +1,16 @@
+# Dozzle: live container logs for the NAS + remote agents (read-only, login required)
+services:
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    environment:
+      - DOZZLE_HOSTNAME=NAS
+      - DOZZLE_REMOTE_AGENT=example.local:xxxx
+      - DOZZLE_AUTH_PROVIDER=simple
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Login: ./data/users.yml (docker run --rm amir20/dozzle generate ...), never commit
+      - ./data:/data
+    ports:
+      - "xxxx:8080"
+    restart: unless-stopped

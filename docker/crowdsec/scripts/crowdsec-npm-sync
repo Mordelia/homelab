@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Copy CrowdSec decisions (bans) into Nginx Proxy Manager, then reload nginx if they changed.
+
+Runs every minute from cron (docker group, no root). Only web traffic through NPM is
+affected: never SSH, the VPN or direct ip:port access. Private networks are never blocked.
+If CrowdSec is down, the last known list stays in place.
+"""
+import ipaddress, json, os, subprocess, sys, urllib.request
+from datetime import datetime
+
+NPM = "nginxproxymanager"
+DIR = "/data/nginx/custom"
+KEY = open(os.path.expanduser("~/docker/crowdsec/.bouncer-key")).read().strip()
+NEVER = [ipaddress.ip_network(n) for n in
+         ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "x.x.x.x/32")]  # last one: own public IP (never commit the real one)
+
+
+def npm(script, data=None):
+    return subprocess.run(["docker", "exec", "-i", NPM, "sh", "-c", script],
+                          input=data or "", capture_output=True, text=True)
+
+
+def log(msg):
+    print(f"{datetime.now():%F %T} {msg}", flush=True)
+
+
+req = urllib.request.Request("http://127.0.0.1:xxxx/v1/decisions/stream?startup=true", headers={"X-Api-Key": KEY})
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        decisions = json.load(r).get("new") or []
+except OSError as e:
+    sys.exit(log(f"CrowdSec unreachable, list unchanged: {e}"))
+
+nets = set()
+for d in decisions:
+    if d["type"] != "ban" or d["scope"].lower() not in ("ip", "range"):
+        continue
+    try:
+        n = ipaddress.ip_network(d["value"], strict=False)
+    except ValueError:
+        continue
+    if not any(n.version == k.version and n.overlaps(k) for k in NEVER):
+        nets.add(n)
+body = "".join(f"{n} 1;\n" for n in sorted(nets, key=lambda n: (n.version, n)))
+
+old = npm(f"cat {DIR}/crowdsec_ips.txt")
+if old.returncode == 0 and old.stdout == body:
+    sys.exit(0)
+w = npm(f"mkdir -p {DIR} && cat > {DIR}/crowdsec_ips.txt", body)
+if w.returncode:
+    sys.exit(log(f"cannot write the list: {w.stderr.strip()}"))
+t = npm("nginx -t")
+if t.returncode:
+    npm(f"cat > {DIR}/crowdsec_ips.txt", old.stdout)
+    sys.exit(log(f"nginx -t failed, previous list restored: {t.stderr.strip()[-300:]}"))
+r = npm("nginx -s reload")
+log(f"{len(nets)} blocked addresses, reload {'ok' if r.returncode == 0 else r.stderr.strip()}")

@@ -1,0 +1,20 @@
+# CrowdSec: reads the Nginx Proxy Manager logs and bans scanners.
+# Bans are applied in NPM by ~/bin/crowdsec-npm-sync (cron, every minute).
+services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    container_name: crowdsec
+    environment:
+      TZ: Europe/Paris
+      COLLECTIONS: "crowdsecurity/nginx-proxy-manager crowdsecurity/base-http-scenarios crowdsecurity/http-cve"
+      BOUNCER_KEY_npm: ${NPM_BOUNCER_KEY}
+    volumes:
+      - ./config:/etc/crowdsec
+      - ./data:/var/lib/crowdsec/data
+      - ./acquis.d:/etc/crowdsec/acquis.d:ro
+      - ./whitelist.yaml:/etc/crowdsec/parsers/s02-enrich/homelab-whitelist.yaml:ro
+      - ../nginx/data/logs:/npm-logs:ro
+    ports:
+      - "127.0.0.1:xxxx:8080" # local API, only for the sync script
+      - "xxxx:6060"           # Prometheus metrics
+    restart: unless-stopped

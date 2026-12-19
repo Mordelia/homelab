@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""One list of services (services.yml) feeding NPM, Pi-hole, Homer, Glance, Uptime Kuma and Prometheus.
+
+  homelab-services list                 services and their addresses
+  homelab-services plan                 what differs from services.yml (changes nothing)
+  homelab-services apply                bring every tool in line with services.yml
+  homelab-services off|on <name>        withdraw / bring back a service, then apply
+  homelab-expose <name> <ip> <port> [--title T] [--homer GROUP] [--glance GROUP] [--icon I]
+                                        declare a new service, then apply
+
+Rules: only *.lan hosts are managed in NPM, always behind the "Home" access list. Entries that
+already point to the right place are left as they are. Nothing that is not listed is ever deleted.
+"""
+import argparse, contextlib, io, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+import yaml
+
+H = os.path.expanduser
+CONF = json.load(open(H(os.environ.get("HOMELAB_SERVICES_CONF", "~/.config/homelab-services.json"))))
+FILE = H(CONF["services"])
+BACKUP = H(CONF["backup_dir"])
+DRY = False
+changes = 0
+
+
+def die(msg):
+    sys.exit(f"❌ {msg}")
+
+
+def act(where, msg):
+    global changes
+    changes += 1
+    print(f"  {'à faire' if DRY else 'fait   '} {where:<11} {msg}")
+
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def http(method, url, data=None, headers=None):
+    req = urllib.request.Request(url, None if data is None else json.dumps(data).encode(),
+                                 {"Content-Type": "application/json", **(headers or {})}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        die(f"{method} {urllib.parse.urlsplit(url).netloc}{urllib.parse.urlsplit(url).path} : {e.code} {e.read()[:200].decode(errors='replace')}")
+    except OSError as e:
+        die(f"{urllib.parse.urlsplit(url).netloc} injoignable : {e}")
+    return json.loads(raw) if raw else None
+
+
+def backup(path, content):
+    os.makedirs(BACKUP, mode=0o700, exist_ok=True)
+    name = f"{os.path.basename(path)}.{datetime.now():%Y%m%d-%H%M%S}"
+    with open(os.open(f"{BACKUP}/{name}", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(content)
+
+
+class Service:
+    def __init__(self, name, d):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+            die(f"nom invalide : {name} (minuscules, chiffres et tirets)")
+        self.name, self.title = name, d.get("title", name.capitalize())
+        m = re.fullmatch(r"([\d.]+):(\d+)", str(d["target"]))
+        if not m:
+            die(f"{name} : target doit être ip:port")
+        self.ip, self.port = m[1], int(m[2])
+        self.enabled = d.get("enabled", True)
+        self.lan = f"{name}.lan" if d.get("lan", True) else None
+        self.path = d.get("path", "")
+        self.homer, self.glance = d.get("homer"), d.get("glance")
+        self.glance_monitor, self.kuma = d.get("glance_monitor", False), d.get("kuma", True)
+        self.probe, self.icon = d.get("prometheus"), d.get("icon", name)
+        self.base = f"http://{self.lan}" if self.lan else self.direct
+        self.url = self.base + self.path
+
+    @property
+    def direct(self):
+        return f"http://{self.ip}" + ("" if self.port == 80 else f":{self.port}")
+
+    def points_here(self, url):
+        u = urllib.parse.urlsplit(url or "")
+        return bool(u.hostname) and (u.hostname == self.lan or (u.hostname, u.port or 80) == (self.ip, self.port))
+
+    def owns(self, title, url):
+        return self.points_here(url) or norm(title or "") == norm(self.title)
+
+
+def load():
+    raw = yaml.safe_load(open(FILE))["services"]
+    s = [Service(n, d) for n, d in raw.items()]
+    seen = {}
+    for x in s:
+        if x.enabled and seen.setdefault((x.ip, x.port), x.name) != x.name:
+            die(f"{x.name} et {seen[(x.ip, x.port)]} ont la même adresse")
+    return s
+
+
+# ---------- Nginx Proxy Manager ----------
+def npm(services):
+    c = CONF["npm"]
+    try:
+        cred = json.load(open(H(c["credentials"])))
+    except OSError:
+        if DRY:
+            print("  (NPM ignoré : identifiants absents)")
+            return
+        die("identifiants NPM absents : lance d'abord npm-credentials.sh")
+    tok = http("POST", c["url"] + "/api/tokens", {"identity": cred["email"], "secret": cred["password"]})
+    if "token" not in tok:
+        die("NPM demande une double authentification pour ce compte : utilise un compte dédié")
+    auth = {"Authorization": "Bearer " + tok["token"]}
+    acl = [a["id"] for a in http("GET", c["url"] + "/api/nginx/access-lists", headers=auth) if a["name"] == c["access_list"]]
+    if len(acl) != 1:
+        die(f"liste d'accès « {c['access_list']} » introuvable dans NPM")
+    hosts = http("GET", c["url"] + "/api/nginx/proxy-hosts", headers=auth)
+    by_domain = {d: h for h in hosts for d in h["domain_names"]}
+    known = {s.lan for s in services}
+    for s in (x for x in services if x.lan):
+        h = by_domain.get(s.lan)
+        if not s.enabled:
+            if h and h["domain_names"] == [s.lan]:
+                act("NPM", f"retirer {s.lan}")
+                if not DRY:
+                    http("DELETE", f"{c['url']}/api/nginx/proxy-hosts/{h['id']}", headers=auth)
+            continue
+        want = {"forward_scheme": "http", "forward_host": s.ip, "forward_port": s.port, "access_list_id": acl[0]}
+        if not h:  # same target under an unlisted .lan name: a typo, rename it
+            h = next((x for x in hosts if (x["forward_host"], x["forward_port"]) == (s.ip, s.port)
+                      and len(x["domain_names"]) == 1 and x["domain_names"][0].endswith(".lan")
+                      and x["domain_names"][0] not in known), None)
+            if h:
+                want["domain_names"] = [s.lan]
+        if h:
+            diff = {k: v for k, v in want.items() if h[k] != v}
+            if diff:
+                act("NPM", f"{h['domain_names'][0]} : " + ", ".join(f"{k} {h[k]} → {v}" for k, v in diff.items()))
+                if not DRY:
+                    http("PUT", f"{c['url']}/api/nginx/proxy-hosts/{h['id']}", diff, auth)
+        else:
+            act("NPM", f"créer {s.lan} → {s.ip}:{s.port} (liste « {c['access_list']} »)")
+            if not DRY:
+                http("POST", c["url"] + "/api/nginx/proxy-hosts", {
+                    "domain_names": [s.lan], **want, "certificate_id": 0, "ssl_forced": False,
+                    "http2_support": False, "hsts_enabled": False, "hsts_subdomains": False,
+                    "block_exploits": True, "caching_enabled": False, "allow_websocket_upgrade": True,
+                    "advanced_config": "", "locations": [], "meta": {}}, auth)
+    if not DRY:
+        for h in http("GET", c["url"] + "/api/nginx/proxy-hosts", headers=auth):
+            if any(d in known for d in h["domain_names"]) and h["access_list_id"] != acl[0]:
+                die(f"{h['domain_names']} n'est PAS protégé par « {c['access_list']} » : à corriger dans NPM tout de suite")
+
+
+# ---------- Pi-hole ----------
+def pihole(services):
+    c = CONF["pihole"]
+    m = re.search(r"^PIHOLE_PASSWORD=(.*)$", open(H(c["env"])).read(), re.M)
+    sid = http("POST", c["url"] + "/api/auth", {"password": m[1].strip().strip("'\"")})["session"]["sid"]
+    auth = {"X-FTL-SID": sid}
+    try:
+        hosts = http("GET", c["url"] + "/api/config/dns/hosts", headers=auth)["config"]["dns"]["hosts"]
+        for s in (x for x in services if x.lan):
+            want = f"{c['proxy_ip']} {s.lan}"
+            for e in [e for e in hosts if s.lan in e.split()[1:] and not (s.enabled and e == want)]:
+                act("Pi-hole", f"retirer « {e} »")
+                if not DRY:
+                    http("DELETE", f"{c['url']}/api/config/dns/hosts/{urllib.parse.quote(e)}", headers=auth)
+            if s.enabled and want not in hosts:
+                act("Pi-hole", f"{s.lan} → {c['proxy_ip']}")
+                if not DRY:
+                    http("PUT", f"{c['url']}/api/config/dns/hosts/{urllib.parse.quote(want)}", headers=auth)
+    finally:
+        http("DELETE", c["url"] + "/api/auth", headers=auth)
+
+
+# ---------- YAML dashboards, edited as text to keep comments and layout ----------
+def indent(l):
+    return len(l) - len(l.lstrip())
+
+
+def block_end(L, i):
+    """Index after the list item starting at L[i], without its trailing blank lines."""
+    j = last = i + 1
+    while j < len(L):
+        if L[j].strip():
+            if indent(L[j]) <= indent(L[i]):
+                break
+            last = j + 1
+        j += 1
+    return last
+
+
+def entries(L, lo, hi, ind, key):
+    """(start, end, title, url) of the items '- key: title' at this indentation"""
+    for i in range(lo, hi):
+        m = re.match(rf"^ {{{ind}}}- {key}:\s*(.+?)\s*$", L[i])
+        if m:
+            e = block_end(L, i)
+            url = next((x[1] for l in L[i:e] if (x := re.match(rf"^ {{{ind + 2}}}url:\s*[\"']?([^\"'\s]+)", l))), None)
+            yield i, e, m[1].strip("\"'"), url
+
+
+def sync_entry(L, span, ind, key, s, wanted, where, new):
+    """Make the entry of service s present, correct or absent in the group starting at L[span]."""
+    lo, hi = span + 1, block_end(L, span)
+    found = next((x for x in entries(L, lo, hi, ind, key) if s.owns(x[2], x[3])), None)
+    if found and not s.enabled:
+        act(where, f"retirer « {found[2]} »")
+        e = found[1]
+        while e < len(L) and not L[e].strip() and e < hi:
+            e += 1
+        del L[found[0]:e]
+    elif found and not s.points_here(found[3]):
+        act(where, f"« {found[2]} » : {found[3]} → {s.url}")
+        old = urllib.parse.urlsplit(found[3])
+        for k in range(found[0], found[1]):
+            if re.match(r"\s*(url|endpoint):", L[k]):
+                path = urllib.parse.urlsplit(found[3]).path if re.match(r"\s*url:", L[k]) else ""
+                L[k] = re.sub(rf"{old.scheme}://{re.escape(old.netloc)}[^\"'\s]*", (s.base if s.lan else s.direct) + path, L[k])
+    elif not found and wanted and s.enabled:
+        act(where, f"ajouter « {s.title} »")
+        L[hi:hi] = new
+
+
+def save_yaml(path, old, L):
+    new = "\n".join(L)
+    if new == old or DRY:
+        return
+    try:
+        yaml.safe_load(re.sub(r"\$\{\w+\}", "x", new))
+    except yaml.YAMLError as e:
+        die(f"{path} serait invalide, fichier non modifié : {e}")
+    backup(path, old)
+    with open(path, "w") as f:  # same inode: the file is bind-mounted
+        f.write(new)
+
+
+def homer(services):
+    path = H(CONF["homer"])
+    old = open(path).read()
+    L = old.split("\n")
+    for s in services:
+        spans = [(i, m[1]) for i, l in enumerate(L) if (m := re.match(r'^  - name:\s*"?([^"]+?)"?\s*$', l))]
+        here = next((i for i, _ in spans for x in entries(L, i + 1, block_end(L, i), 6, "name") if s.owns(x[2], x[3])), None)
+        group = here if here is not None else next((i for i, g in spans if g == s.homer), None)
+        if group is None:
+            if s.homer and s.enabled:
+                die(f"{s.name} : groupe Homer « {s.homer} » inconnu ({', '.join(g for _, g in spans)})")
+            continue
+        sync_entry(L, group, 6, "name", s, bool(s.homer), "Homer", [
+            "", f'      - name: "{s.title}"',
+            f'        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/{s.icon}.png"',
+            f'        url: "{s.url}"', '        target: "_blank"'])
+    save_yaml(path, old, L)
+
+
+def glance(services):
+    path = H(CONF["glance"])
+    old = open(path).read()
+    L = old.split("\n")
+
+    def widget(kind):
+        return next(i for i, l in enumerate(L) if re.match(rf"^ {{8}}- type: {kind}\s*$", l))
+    for s in services:
+        new = [f"            - title: {s.title}", f"              url: {s.url}"]
+        if s.lan:
+            new.append(f"              check-url: {s.direct}{s.path}")
+        sync_entry(L, widget("monitor"), 12, "title", s, s.glance_monitor, "Glance état", new)
+        w = widget("bookmarks")
+        spans = [(i, m[1]) for i in range(w, block_end(L, w)) if (m := re.match(r"^ {12}- title:\s*(.+?)\s*$", L[i]))]
+        here = next((i for i, _ in spans for x in entries(L, i + 1, block_end(L, i), 16, "title") if s.owns(x[2], x[3])), None)
+        group = here if here is not None else next((i for i, g in spans if g == s.glance), None)
+        if group is None:
+            if s.glance and s.enabled:
+                die(f"{s.name} : groupe Glance « {s.glance} » inconnu ({', '.join(g for _, g in spans)})")
+            continue
+        sync_entry(L, group, 16, "title", s, bool(s.glance), "Glance", [
+            f"                - title: {s.title}", f"                  url: {s.url}"])
+    save_yaml(path, old, L)
+
+
+# ---------- Uptime Kuma (no API for this: database edited while Kuma is stopped) ----------
+def kuma(services):
+    c = CONF["kuma"]
+
+    def run(*cmd, data=None):
+        r = subprocess.run(["docker", *cmd], input=data or "", capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip())
+        return r.stdout
+    q = lambda x: "'" + str(x).replace("'", "''") + "'"
+    rows = [dict(zip(("id", "name", "type", "url", "active"), l.split("\x1f"))) for l in
+            run("exec", c["container"], "sqlite3", "-separator", "\x1f", c["db"],
+                "select id,name,type,url,active from monitor").splitlines()]
+    for r in rows:
+        r["active"] = r["active"] == "1"
+    sql = []
+    for s in services:
+        m = next((r for r in rows if r["type"] == "http" and s.owns(r["name"], r["url"])), None)
+        if m and not s.enabled:
+            if m["active"]:
+                act("Kuma", f"mettre en pause « {m['name']} »")
+                sql.append(f"UPDATE monitor SET active=0 WHERE id={m['id']};")
+        elif m and not s.points_here(m["url"]):
+            act("Kuma", f"« {m['name']} » : {m['url']} → {s.url}")
+            sql.append(f"UPDATE monitor SET url={q(s.url)} WHERE id={m['id']};")
+        elif m and not m["active"] and s.kuma:
+            act("Kuma", f"réactiver « {m['name']} »")
+            sql.append(f"UPDATE monitor SET active=1 WHERE id={m['id']};")
+        elif not m and s.kuma and s.enabled:
+            parent = next((r["id"] for r in rows if r["type"] == "group" and r["name"] == c["groups"].get(s.ip)), None)
+            act("Kuma", f"sonde « {s.title} » sur {s.url}")
+            # copy a healthy http monitor so every default of this Kuma version is right
+            sql.append(f"""CREATE TEMP TABLE t AS SELECT * FROM monitor WHERE id=(SELECT min(id) FROM monitor WHERE type='http' AND active=1);
+UPDATE t SET id=NULL, name={q(s.title)}, url={q(s.url)}, parent={parent or 'NULL'}, created_date=datetime('now'), description=NULL,
+ interval=60, retry_interval=60, maxretries=2, accepted_statuscodes_json='["200-299"]', push_token=NULL, keyword=NULL;
+INSERT INTO monitor SELECT * FROM t;
+INSERT INTO monitor_notification(monitor_id, notification_id) SELECT (SELECT max(id) FROM monitor), id FROM notification WHERE is_default=1;
+DROP TABLE t;""")
+    if not sql or DRY:
+        return
+    image = run("inspect", "-f", "{{.Config.Image}}", c["container"]).strip()
+    tool = ("run", "--rm", "-i", "--volumes-from", c["container"], "--entrypoint", "sqlite3", image)
+    run("stop", c["container"])
+    try:
+        run(*tool, c["db"], f".backup {c['db']}.before-services")
+        run(*tool, "-bail", c["db"], data="BEGIN;\n" + "\n".join(sql) + "\nCOMMIT;\n")
+    except RuntimeError as e:
+        die(f"Kuma non modifié : {e}")
+    finally:
+        run("start", c["container"])
+
+
+# ---------- Prometheus ----------
+def prometheus(services):
+    path = H(CONF["prometheus_targets"])
+    urls = [u for s in services if s.enabled and s.probe for u in [s.probe if isinstance(s.probe, str) else s.direct + s.path]]
+    new = json.dumps([{"targets": urls + CONF.get("extra_probes", [])}], indent=2) + "\n"
+    old = open(path).read() if os.path.exists(path) else ""
+    if new != old:
+        act("Prometheus", f"{len(urls)} service(s) sondé(s)")
+        if not DRY:
+            with open(path, "w") as f:
+                f.write(new)
+
+
+# ---------- commands ----------
+def sync():
+    global DRY, changes
+    services = load()
+    steps = (npm, pihole, homer, glance, kuma, prometheus)
+    if not DRY:  # rehearsal first: any error stops here, before the first change
+        if not os.path.exists(H(CONF["npm"]["credentials"])):
+            die("identifiants NPM absents : lance d'abord ~/bin/npm-credentials.sh")
+        DRY = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            for step in steps:
+                step(services)
+        DRY, changes = False, 0
+    for step in steps:
+        step(services)
+    if not changes:
+        print("✅ tout est déjà conforme à services.yml")
+    return services
+
+
+def check(s):
+    """The .lan address must reach the service through the real DNS and the real proxy."""
+    ip = code = page = ""
+    for _ in range(15):
+        ip = subprocess.run(["dig", "+short", f"@{CONF['pihole']['ip']}", s.lan], capture_output=True, text=True).stdout.strip()
+        if ip == CONF["pihole"]["proxy_ip"]:
+            out = subprocess.run(["curl", "-sL", "-m", "5", "--resolve", f"{s.lan}:80:{ip}", "-w", "\n%{http_code}", s.url],
+                                 capture_output=True, text=True, errors="replace").stdout
+            page, _, code = out.rpartition("\n")
+            # NPM answers unknown names with its own page, and a 200
+            if "<title>Default Site</title>" not in page and (code[:1] == "2" or code == "401"):
+                print(f"✅ {s.url} répond ({code})")
+                return
+        time.sleep(2)
+    why = "page par défaut de NPM" if "Default Site" in page else f"HTTP {code or 'aucun'}"
+    print(f"⚠️  {s.url} ne répond pas (DNS : {ip or 'aucun'}, {why})")
+
+
+def edit_file(fn):
+    old = open(FILE).read()
+    new = fn(old)
+    yaml.safe_load(new)
+    backup(FILE, old)
+    with open(FILE, "w") as f:
+        f.write(new)
+    return old
+
+
+def main():
+    global DRY
+    if os.path.basename(sys.argv[0]) == "homelab-expose":
+        sys.argv.insert(1, "expose")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for n in ("list", "plan", "apply"):
+        sub.add_parser(n)
+    for n in ("on", "off"):
+        sub.add_parser(n).add_argument("name")
+    e = sub.add_parser("expose")
+    e.add_argument("name"); e.add_argument("ip"); e.add_argument("port", type=int)
+    for o in ("title", "homer", "glance", "icon", "path"):
+        e.add_argument("--" + o)
+    e.add_argument("--dry-run", action="store_true")
+    a = p.parse_args()
+
+    if a.cmd == "list":
+        for s in load():
+            print(f"{'●' if s.enabled else '○'} {s.title:<22} {s.url:<34} {s.ip}:{s.port}")
+        return
+    if a.cmd in ("plan", "apply"):
+        DRY = a.cmd == "plan"
+        sync()
+        return
+    names = yaml.safe_load(open(FILE))["services"]
+    if a.cmd == "expose":
+        if a.name in names:
+            die(f"{a.name} existe déjà dans services.yml")
+        d = {"title": a.title or a.name.capitalize(), "target": f"{a.ip}:{a.port}", "path": a.path, "icon": a.icon,
+             "homer": a.homer, "glance": a.glance, "glance_monitor": True if a.glance else None}
+        new = Service(a.name, {k: v for k, v in d.items() if v})  # validates
+        text = f"\n  {a.name}:\n" + "".join(f"    {k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in d.items() if v)
+        change = lambda t: t.rstrip("\n") + "\n" + text
+        DRY = a.dry_run
+    else:
+        if a.name not in names:
+            die(f"{a.name} n'est pas dans services.yml")
+        new = None
+
+        def change(t):
+            t = re.sub(rf"(?m)^(  {re.escape(a.name)}:\n(?:    .*\n)*?)    enabled:.*\n", r"\1", t)
+            return t if a.cmd == "on" else re.sub(rf"(?m)^(  {re.escape(a.name)}:\n)", r"\1    enabled: false\n", t)
+    if a.cmd != "expose" and (names[a.name].get("enabled", True) == (a.cmd == "on")):
+        print("déjà dans cet état")
+    before = edit_file(change)
+    try:
+        sync()
+    except SystemExit:
+        with open(FILE, "w") as f:
+            f.write(before)
+        print("services.yml remis comme avant. Corrige, puis relance la même commande.", file=sys.stderr)
+        raise
+    if DRY:
+        with open(FILE, "w") as f:
+            f.write(before)
+    elif new or a.cmd == "on":
+        s = new or next(x for x in load() if x.name == a.name)
+        if s.lan:
+            check(s)
+
+
+main()

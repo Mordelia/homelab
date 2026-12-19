@@ -27,3 +27,10 @@ modules:
       valid_rcodes: [NOERROR]
       validate_answer_rrs:
         fail_if_none_matches_regexp: [".*\\sA\\s.*"]
+  # TLS handshake, exposes probe_ssl_earliest_cert_expiry
+  tls_connect:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      tls: true
+      preferred_ip_protocol: ip4

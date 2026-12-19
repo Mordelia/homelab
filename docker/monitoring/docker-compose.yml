@@ -6,6 +6,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - ./prometheus/rules:/etc/prometheus/rules
+      - ./prometheus/targets:/etc/prometheus/targets:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - prometheus_data:/prometheus
     command:
@@ -87,6 +88,19 @@ services:
       - "xxxx:9633"
     restart: unless-stopped
 
+  # Receives the daily/weekly status pushed by scripts/homelab-status on each machine
+  pushgateway:
+    image: prom/pushgateway
+    container_name: pushgateway
+    command:
+      - "--persistence.file=/data/metrics"
+    volumes:
+      - pushgateway_data:/data
+    ports:
+      - "xxxx:9091"
+    user: root
+    restart: unless-stopped
+
   uptime-kuma:
     image: louislam/uptime-kuma
     container_name: uptime-kuma
@@ -100,3 +114,4 @@ volumes:
   prometheus_data:
   grafana_data:
   kuma_data:
+  pushgateway_data:

@@ -1,0 +1,10 @@
+{
+  "machine": "nas",
+  "pushgateway": "http://example.local:xxxx",
+  "prometheus": "http://example.local:xxxx",
+  "webhook_from": "~/docker/monitoring/alertmanager/alertmanager.yml",
+  "names": {"nas": "NAS", "small": "Small machine"},
+  "backups": ["nas-to-pb", "pb-to-nas"],
+  "mounts": {"/": "system", "/srv/dev-disk-by-uuid-xxxx": "data"},
+  "crowdsec": true
+}

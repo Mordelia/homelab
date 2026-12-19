@@ -42,11 +42,6 @@ services:
         url: "http://example.local"
         target: "_blank"
 
-      - name: "NetAlertX"
-        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/netalertx.png"
-        url: "http://example.local"
-        target: "_blank"
-
 
   - name: "Monitoring"
     icon: "fas fa-chart-line"
@@ -63,6 +58,11 @@ services:
 
       - name: "Uptime Kuma"
         logo: "https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/uptime-kuma.png"
+        url: "http://example.local"
+        target: "_blank"
+
+      - name: "Dozzle"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/dozzle.png"
         url: "http://example.local"
         target: "_blank"
 

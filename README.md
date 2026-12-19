@@ -32,9 +32,12 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Speedtest Tracker** | Running | `docker/speedtest-tracker/` |
 | **Wiki.js** | Running (2 containers) | `docker/wikijs/` |
 | **Vert / Vertd** | Running | `docker/vert/` |
-| **Monitoring** (Prometheus, Grafana, Alertmanager → Discord, cAdvisor, Node Exporter, Blackbox incl. Pi-hole DNS probes, smartctl-exporter, Uptime Kuma) | Running (rules: base, SMART, backups) | `docker/monitoring/` |
+| **Monitoring** (Prometheus, Grafana, Alertmanager → Discord, cAdvisor, Node Exporter, Blackbox incl. Pi-hole DNS and TLS probes, smartctl-exporter, Pushgateway, Uptime Kuma) | Running (rules: base, SMART, backups, updates, certificates) | `docker/monitoring/` |
+| **Dozzle** (live container logs of both machines) | Running | `docker/dozzle/` |
+| **CrowdSec** (reads the proxy logs, bans scanners in Nginx Proxy Manager) | Running | `docker/crowdsec/` |
+| **homelab-services** (one list of services feeding every tool) | Script, run on demand | `docker/homelab-services/` |
 | **Backups** (restic REST server, append-only, receives the small machine's backups) | Running, nightly | `docker/backup/` |
-| **NetAlertX** | Running | `docker/netalertx/` |
+| **NetAlertX** | Stopped (to be reconfigured) | `docker/netalertx/` |
 | **Plex** | Running natively (Debian package, not Docker) | Mention only |
 | **WireGuard** | Running | Mention only (sensitive confs/keys, not versioned) |
 
@@ -47,6 +50,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Whisper** (wyoming-whisper, FR voice for HA) | Running | `docker/whisper/` |
 | **Portainer Agent** | Running (managed by the main Portainer) | Mention only |
 | **Monitoring agents** (cAdvisor, smartctl-exporter, scraped by the NAS) | Running | `docker/monitoring-agent/` |
+| **Dozzle agent** (read by the Dozzle of the NAS) | Running | `docker/dozzle-agent/` |
 | **Diun** (own instance, same Discord webhook) | Running | `docker/diun-small/` |
 | **Backups** (restic REST server, receives the NAS backups) | Running, nightly | `docker/backup/` |
 
@@ -56,15 +60,24 @@ homelab/
 ├── docker/
 │ ├── backup/
 │ │ └── scripts/
+│ ├── crowdsec/
+│ │ ├── acquis.d/
+│ │ ├── nginx/
+│ │ └── scripts/
 │ ├── diun/
 │ ├── diun-small/
+│ ├── dozzle/
+│ ├── dozzle-agent/
 │ ├── glance/
 │ ├── homeassistant/
 │ ├── homer/
 │ │ └── homer_data/
+│ ├── homelab-services/
+│ │ └── scripts/
 │ ├── monitoring/
 │ │ ├── blackbox/
-│ │ └── prometheus/
+│ │ ├── prometheus/
+│ │ └── scripts/
 │ ├── monitoring-agent/
 │ ├── netalertx/
 │ ├── nextcloud/
@@ -87,6 +100,29 @@ cd docker/<service_name>
 docker compose up -d
 ```
 First copy `.env.example` files to `.env` and fill in the real values locally (never committed).
+
+## 🧩 Declaring services
+`docker/homelab-services/services.yml` is the single list of services. `homelab-services` reads it and keeps **Nginx Proxy Manager** (always behind an access list), **Pi-hole** local DNS, **Homer**, **Glance**, **Uptime Kuma** and the **Prometheus** probes in line with it.
+
+```bash
+homelab-expose dozzle 192.168.x.x xxxx --homer Monitoring --glance Monitoring   # new service -> dozzle.lan
+homelab-services plan      # what would change
+homelab-services apply     # apply services.yml
+homelab-services off vert  # withdraw a service everywhere, keep it in the list
+```
+
+The scripts go in `~/bin/` on the NAS (Python 3 + PyYAML), `homelab-services.example.json` in `~/.config/homelab-services.json`. Run `npm-credentials.sh` once: it creates a limited Nginx Proxy Manager account for the script.
+
+## 🩺 Housekeeping
+`docker/monitoring/scripts/homelab-status` runs from cron on each machine, without root:
+
+| Job | When | Content |
+|----------|---------------|-------------|
+| `status` | Daily | Pending apt / Docker updates and reboots, sent to Pushgateway |
+| `cleanup` | Sunday | Removes unused images a registry can give back (never containers or volumes) |
+| `report` | Sunday (NAS only) | Weekly summary on Discord |
+
+`docker/crowdsec/scripts/crowdsec-npm-sync` runs every minute and copies the CrowdSec bans into Nginx Proxy Manager (`docker/crowdsec/nginx/` goes in its `/data/nginx/custom/`).
 
 ## 💾 Backups
 Each machine backs up to the other one every night with **restic**, through a REST server in **append-only** mode (a compromised client cannot delete its own backups).

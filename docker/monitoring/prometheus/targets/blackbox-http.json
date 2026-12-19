@@ -1,0 +1,9 @@
+[
+  {
+    "targets": [
+      "http://example.local",
+      "http://example.local",
+      "http://example.local"
+    ]
+  }
+]

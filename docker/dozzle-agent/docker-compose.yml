@@ -1,0 +1,13 @@
+# Dozzle agent: lets the Dozzle UI on the NAS read the container logs of this machine (read-only)
+services:
+  dozzle-agent:
+    image: amir20/dozzle:latest
+    container_name: dozzle-agent
+    command: agent
+    environment:
+      - DOZZLE_HOSTNAME=small
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "xxxx:7007"
+    restart: unless-stopped

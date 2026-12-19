@@ -1,0 +1,137 @@
+# The homelab services, in one place (sanitized: real addresses on the NAS only). After editing: homelab-services plan, then apply.
+#
+#   name:                     gives name.lan (Pi-hole + Nginx Proxy Manager, access list "Home")
+#     title:                  label in the dashboards
+#     target: ip:port         where the service really runs
+#     lan: false              no .lan address
+#     path: /web              page to open and to probe
+#     homer: / glance:        group in which to show it
+#     glance_monitor: true    also in the "Services" status widget of Glance
+#     kuma: false             no Uptime Kuma probe
+#     prometheus: true|url    Blackbox probe
+#     enabled: false          withdrawn everywhere, but kept here
+services:
+
+  # --- Main machine ---
+  nas7010:
+    title: OpenMediaVault
+    target: 192.168.x.x:xxxx
+    homer: Infrastructure
+
+  portainer:
+    target: 192.168.x.x:xxxx
+    homer: Infrastructure
+    glance: Infrastructure
+    glance_monitor: true
+
+  nginx:
+    title: Nginx Proxy Manager
+    target: 192.168.x.x:xxxx
+    homer: Infrastructure
+    glance: Infrastructure
+
+  homer:
+    target: 192.168.x.x:xxxx
+    glance: Infrastructure
+    glance_monitor: true
+    prometheus: true
+
+  glance:
+    target: 192.168.x.x:xxxx
+    glance: Infrastructure
+    prometheus: true
+
+  speedtest:
+    title: Speedtest Tracker
+    target: 192.168.x.x:xxxx
+    homer: Infrastructure
+    glance: Media & Tools
+
+  plex:
+    target: 192.168.x.x:xxxx
+    path: /web
+    homer: Entertainment
+
+  nextcloud:
+    target: 192.168.x.x:xxxx
+    homer: Tools
+    glance: Data
+    glance_monitor: true
+
+  wiki:
+    title: Wiki.js
+    target: 192.168.x.x:xxxx
+    homer: Tools
+    glance: Data
+    glance_monitor: true
+
+  posterizarr:
+    target: 192.168.x.x:xxxx
+    homer: Tools
+    glance: Media & Tools
+
+  vert:
+    title: VERT.sh
+    target: 192.168.x.x:xxxx
+    homer: Tools
+    glance: Media & Tools
+
+  portracker:
+    target: 192.168.x.x:xxxx
+    glance: Data
+    glance_monitor: true
+
+  grafana:
+    target: 192.168.x.x:xxxx
+    lan: false
+    homer: Monitoring
+    glance: Monitoring
+    glance_monitor: true
+    prometheus: true
+
+  prometheus:
+    target: 192.168.x.x:xxxx
+    lan: false
+    homer: Monitoring
+    glance: Monitoring
+    glance_monitor: true
+
+  uptime-kuma:
+    title: Uptime Kuma
+    target: 192.168.x.x:xxxx
+    lan: false
+    homer: Monitoring
+    glance: Monitoring
+    glance_monitor: true
+    kuma: false
+
+  dozzle:
+    title: Dozzle
+    target: 192.168.x.x:xxxx
+    homer: Monitoring
+    glance: Monitoring
+    glance_monitor: true
+
+  # Stopped for now: "homelab-services on netalertx" when it is back
+  netalertx:
+    enabled: false
+    title: NetAlertX
+    target: 192.168.x.x:xxxx
+    homer: Infrastructure
+
+  # --- Small machine ---
+  pihole:
+    title: Pi-hole
+    target: 192.168.x.x:xxxx
+    lan: false
+    path: /admin/
+    homer: Infrastructure
+    glance: Infrastructure
+    glance_monitor: true
+
+  homeassistant:
+    title: Home Assistant
+    target: 192.168.x.x:xxxx
+    lan: false
+    glance: Data
+    prometheus: true
