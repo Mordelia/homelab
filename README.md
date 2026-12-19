@@ -38,6 +38,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **homelab-services** (one list of services feeding every tool) | Script, run on demand | `docker/homelab-services/` |
 | **Backups** (restic REST server, append-only, receives the small machine's backups) | Running, nightly | `docker/backup/` |
 | **NetAlertX** (LAN scan, Discord alert when an unknown device appears) | Running | `docker/netalertx/` |
+| **Pterodactyl** (game server panel, runs the Terraria servers on demand) | Running (4 containers) | `docker/pterodactyl/` |
 | **Plex** | Running natively (Debian package, not Docker) | Mention only |
 | **WireGuard** | Running | Mention only (sensitive confs/keys, not versioned) |
 
@@ -88,6 +89,7 @@ homelab/
 │ ├── portracker/
 │ ├── portracker-small/
 │ ├── posterizarr/
+│ ├── pterodactyl/
 │ ├── speedtest-tracker/
 │ ├── vert/
 │ ├── whisper/
@@ -140,7 +142,6 @@ Scripts are in `docker/backup/scripts/` (installed in `/usr/local/sbin/`), secre
 
 ## 🚀 Future Improvements
 - Set up Jellyfin
-- Set up Pterodactyl
 - Set up Overleaf
 
 ## 🪪 License

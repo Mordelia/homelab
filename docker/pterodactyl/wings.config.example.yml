@@ -1,0 +1,42 @@
+# Copy to ./wings/etc/config.yml (chmod 600), never commit the real one.
+# uuid, token_id and token come from: docker exec pterodactyl-panel php artisan p:node:configuration 1
+debug: false
+uuid: xxxxxxxx
+token_id: xxxxxxxx
+token: xxxxxxxx
+api:
+  host: 0.0.0.0
+  port: xxxx
+  ssl:
+    enabled: false
+  upload_limit: 512
+system:
+  # Everything under WINGS_DIR, so the Docker host sees the same paths
+  root_directory: /path/to/pterodactyl/wings/data
+  log_directory: /path/to/pterodactyl/wings/data/logs
+  data: /path/to/pterodactyl/wings/data/volumes
+  archive_directory: /path/to/pterodactyl/wings/data/archives
+  backup_directory: /path/to/pterodactyl/wings/data/backups
+  tmp_directory: /path/to/pterodactyl/wings/data/tmp
+  passwd:
+    enabled: true
+    directory: /path/to/pterodactyl/wings/data/run/etc
+  machine_id:
+    enabled: true
+    directory: /path/to/pterodactyl/wings/data/run/machine-id
+  sftp:
+    bind_port: 2022
+  username: pterodactyl
+  timezone: Europe/Paris
+docker:
+  network:
+    name: pterodactyl_nw
+    interface: 10.x.x.1
+    interfaces:
+      v4:
+        subnet: 10.x.x.0/24
+        gateway: 10.x.x.1
+allowed_mounts: []
+remote: "http://panel" # panel seen from wings, inside the compose network
+allowed_origins:
+  - "http://example.local" # panel seen from the browser

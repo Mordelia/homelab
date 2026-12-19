@@ -17,6 +17,7 @@ services:
     title: OpenMediaVault
     target: 192.168.x.x:xxxx
     homer: Infrastructure
+    glance: Infrastructure
 
   portainer:
     target: 192.168.x.x:xxxx
@@ -51,6 +52,7 @@ services:
     target: 192.168.x.x:xxxx
     path: /web
     homer: Entertainment
+    glance: Media & Tools
 
   nextcloud:
     target: 192.168.x.x:xxxx
@@ -116,6 +118,13 @@ services:
     title: NetAlertX
     target: 192.168.x.x:xxxx
     homer: Infrastructure
+    glance: Infrastructure
+
+  pterodactyl:
+    title: Pterodactyl
+    target: 192.168.x.x:xxxx
+    homer: Entertainment
+    glance: Games
 
   # --- Small machine ---
   pihole:

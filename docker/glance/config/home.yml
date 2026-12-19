@@ -74,6 +74,10 @@
                   url: http://example.local
                 - title: Glance
                   url: http://example.local
+                - title: OpenMediaVault
+                  url: http://example.local
+                - title: NetAlertX
+                  url: http://example.local
             - title: Data
               links:
                 - title: Nextcloud
@@ -91,6 +95,12 @@
                 - title: Speedtest Tracker
                   url: http://example.local
                 - title: Vert
+                  url: http://example.local
+                - title: Plex
+                  url: http://example.local
+            - title: Games
+              links:
+                - title: Pterodactyl
                   url: http://example.local
 
     - size: small

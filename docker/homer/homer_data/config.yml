@@ -71,6 +71,19 @@ services:
         url: "http://example.local"
         target: "_blank"
 
+  - name: "Entertainment"
+    icon: "fas fa-film"
+    items:
+      - name: "Plex"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/plex.png"
+        url: "http://example.local"
+        target: "_blank"
+
+      - name: "Pterodactyl"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/pterodactyl.png"
+        url: "http://example.local"
+        target: "_blank"
+
   - name: "Tools"
     icon: "fas fa-tools"
     items:
