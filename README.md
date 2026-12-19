@@ -37,7 +37,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **CrowdSec** (reads the proxy logs, bans scanners in Nginx Proxy Manager) | Running | `docker/crowdsec/` |
 | **homelab-services** (one list of services feeding every tool) | Script, run on demand | `docker/homelab-services/` |
 | **Backups** (restic REST server, append-only, receives the small machine's backups) | Running, nightly | `docker/backup/` |
-| **NetAlertX** | Stopped (to be reconfigured) | `docker/netalertx/` |
+| **NetAlertX** (LAN scan, Discord alert when an unknown device appears) | Running | `docker/netalertx/` |
 | **Plex** | Running natively (Debian package, not Docker) | Mention only |
 | **WireGuard** | Running | Mention only (sensitive confs/keys, not versioned) |
 
@@ -50,6 +50,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Whisper** (wyoming-whisper, FR voice for HA) | Running | `docker/whisper/` |
 | **Portainer Agent** | Running (managed by the main Portainer) | Mention only |
 | **Monitoring agents** (cAdvisor, smartctl-exporter, scraped by the NAS) | Running | `docker/monitoring-agent/` |
+| **Portracker** (own instance, read by the Portracker of the NAS) | Running | `docker/portracker-small/` |
 | **Dozzle agent** (read by the Dozzle of the NAS) | Running | `docker/dozzle-agent/` |
 | **Diun** (own instance, same Discord webhook) | Running | `docker/diun-small/` |
 | **Backups** (restic REST server, receives the NAS backups) | Running, nightly | `docker/backup/` |
@@ -80,10 +81,12 @@ homelab/
 │ │ └── scripts/
 │ ├── monitoring-agent/
 │ ├── netalertx/
+│ │ └── config/
 │ ├── nextcloud/
 │ ├── nginx/
 │ ├── pihole/
 │ ├── portracker/
+│ ├── portracker-small/
 │ ├── posterizarr/
 │ ├── speedtest-tracker/
 │ ├── vert/

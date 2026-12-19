@@ -10,6 +10,7 @@
 
 # Données persistantes locales (volumes bind) — ne versionner que les compose
 **/portracker-data/
+**/netalertx/data/
 **/etc-pihole/
 **/whisper-data/
 **/nextcloud_data/

@@ -1,47 +1,32 @@
+# NetAlertX: tells which devices are on the LAN, Discord message when an unknown one appears
 services:
   netalertx:
+    image: ghcr.io/netalertx/netalertx:latest
     container_name: netalertx
-    image: ghcr.io/jokob-sk/netalertx:latest
-    network_mode: ${NETALERTX_NETWORK_MODE:-host}
-
+    network_mode: host                # Required for ARP scanning
     read_only: true
     cap_drop:
       - ALL
     cap_add:
-      - NET_ADMIN
+      - NET_ADMIN                     # arp-scan, nbtscan
       - NET_RAW
       - NET_BIND_SERVICE
-
+      - CHOWN                         # entrypoint prepares /data, then drops root
+      - SETUID
+      - SETGID
     volumes:
-      - type: volume
-        source: netalertx_data
-        target: /data
-        read_only: false
-
-      - type: bind
-        source: /etc/localtime
-        target: /etc/localtime
-        read_only: true
-
+      - ./data:/data
+      - /etc/localtime:/etc/localtime:ro
     tmpfs:
-      - "/tmp:uid=20211,gid=20211,mode=1700,rw,noexec,nosuid,nodev,async,noatime,nodiratime"
-
+      - "/tmp:mode=1700,uid=0,gid=0,rw,noexec,nosuid,nodev,async,noatime,nodiratime"
     environment:
-      LISTEN_ADDR: ${LISTEN_ADDR:-0.0.0.0}
-      PORT: ${PORT:-xxxx}
-      GRAPHQL_PORT: ${GRAPHQL_PORT:-xxxx}
-
-    mem_limit: 2048m
-    mem_reservation: 1024m
-    cpu_shares: 512
+      PORT: xxxx
+      GRAPHQL_PORT: xxxx
+    mem_limit: 1024m
     pids_limit: 512
     logging:
-      driver: "json-file"
+      driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-
     restart: unless-stopped
-
-volumes:
-  netalertx_data:

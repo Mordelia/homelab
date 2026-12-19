@@ -112,9 +112,7 @@ services:
     glance: Monitoring
     glance_monitor: true
 
-  # Stopped for now: "homelab-services on netalertx" when it is back
   netalertx:
-    enabled: false
     title: NetAlertX
     target: 192.168.x.x:xxxx
     homer: Infrastructure

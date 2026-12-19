@@ -1,0 +1,29 @@
+# Copy to ./data/config/app.conf (chmod 600), never commit the real one.
+# LAN only, Discord alert on unknown devices only.
+# First start: keep WEBHOOK_RUN='disabled' until the known devices are named.
+BACKEND_API_URL='/server'
+DISCOVER_PLUGINS=True
+SCAN_SUBNETS=['192.168.x.0/24 --interface=xxxx']
+TIMEZONE='Europe/Paris'
+UI_LANG='French (fr_fr)'
+LOADED_PLUGINS=['ARPSCAN','AVAHISCAN','CSVBCKP','DBCLNP','DIGSCAN','MAINT','NEWDEV','NBTSCAN','NSLOOKUP','NTFPRCS','SETPWD','VNDRPDT','WEBHOOK','WORKFLOWS','UI']
+DAYS_TO_KEEP_EVENTS=90
+REPORT_DASHBOARD_URL='http://example.local'
+ARPSCAN_RUN='schedule'
+ARPSCAN_RUN_SCHD='*/5 * * * *'
+NSLOOKUP_RUN='before_name_updates'
+DIGSCAN_RUN='before_name_updates'
+AVAHISCAN_RUN='before_name_updates'
+NBTSCAN_RUN='before_name_updates'
+NTFPRCS_INCLUDED_SECTIONS=['new_devices']
+NTFPRCS_TEXT_SECTION_HEADERS=False
+NTFPRCS_TEXT_TEMPLATE_new_devices='🆕 **Appareil inconnu sur le réseau** : {devName}, IP {eveIp}, marque {devVendor}, MAC {eveMac} (vu le {eveDateTime})'
+WEBHOOK_RUN='on_notification'
+WEBHOOK_URL='https://discord.com/api/webhooks/xxxx/xxxx'
+WEBHOOK_CMD='python3 /data/config/discord_webhook.py'
+WEBHOOK_PAYLOAD='text'
+WEBHOOK_REQUEST_METHOD='POST'
+WEBHOOK_SIZE=1800
+SETPWD_enable_password=True
+# sha256 of the password: printf %s 'password' | sha256sum
+SETPWD_password='xxxxxxxx'

@@ -1,0 +1,19 @@
+# Portracker on the small machine, read by the Portracker of the NAS (peer with API key)
+services:
+  portracker:
+    image: mostafawahied/portracker:latest
+    container_name: portracker
+    restart: unless-stopped
+    pid: "host"  # Required for port detection
+    cap_add:
+      - SYS_PTRACE     # Read other PIDs' /proc entries
+      - SYS_ADMIN      # Host namespace access
+    security_opt:
+      - apparmor:unconfined # Required for system ports
+    environment:
+      - ENABLE_AUTH=true
+    volumes:
+      - ./portracker-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "xxxx:4999"
