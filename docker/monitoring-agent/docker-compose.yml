@@ -1,7 +1,7 @@
 # Agents scraped by Prometheus on the NAS
 services:
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor
+    image: ghcr.io/google/cadvisor:latest
     container_name: cadvisor
     privileged: true
     devices:

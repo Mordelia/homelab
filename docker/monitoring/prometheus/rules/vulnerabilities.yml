@@ -1,0 +1,21 @@
+groups:
+  - name: homelab-vulnerabilities
+    interval: 60s
+    rules:
+      # The daily image scan stopped reporting (cron, script or Trivy database broken)
+      - alert: VulnerabilityScanMissing
+        expr: time() - push_time_seconds{job="homelab_trivy"} > 3 * 86400
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: no vulnerability scan for 3 days, check ~/homelab-trivy.log"
+
+      # Some images could not be checked, two days in a row
+      - alert: VulnerabilityScanErrors
+        expr: homelab_vuln_scan_errors > 0
+        for: 25h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.machine }}: {{ $value }} errors in the vulnerability scan, check ~/homelab-trivy.log"

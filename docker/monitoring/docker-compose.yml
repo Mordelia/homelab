@@ -38,7 +38,7 @@ services:
     restart: unless-stopped
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor
+    image: ghcr.io/google/cadvisor:latest
     container_name: cadvisor
     privileged: true
     devices:
@@ -102,7 +102,7 @@ services:
     restart: unless-stopped
 
   uptime-kuma:
-    image: louislam/uptime-kuma
+    image: louislam/uptime-kuma:2-slim
     container_name: uptime-kuma
     volumes:
       - kuma_data:/app/data

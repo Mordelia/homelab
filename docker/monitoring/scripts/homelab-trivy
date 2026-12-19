@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Known vulnerabilities in the docker images of the homelab (Trivy), no root needed, stdlib only.
+
+  homelab-trivy scan           daily: check every image used by a container -> Pushgateway
+  homelab-trivy notify         daily, NAS only: Discord message for NEW actively exploited flaws
+  homelab-trivy report         weekly, NAS only: summary on Discord (--dry-run to print)
+  homelab-trivy list [name]    details on this machine: flaws that an update can fix (--all: every one)
+
+Trivy never gets the docker socket. The inventory (SBOM) of an image is made once, from an export,
+in a container without network; after that only the inventory is compared with the database.
+Same configuration file as homelab-status. Exploited flaws checked by hand and found harmless go in
+~/.config/homelab-trivy-accepted, one per line: "CVE container reason".
+"""
+import fcntl, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
+from datetime import datetime
+
+# Pinned by digest: fake Trivy releases were published in March 2026. Before changing it, check the signature:
+#   cosign verify ghcr.io/aquasecurity/trivy@sha256:... \
+#     --certificate-identity-regexp '^https://github.com/aquasecurity/trivy/.github/workflows/.+' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+TRIVY = "ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"  # 0.77.0
+KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+IGNORE = ("linux-libc-dev", "linux-headers")  # kernel headers: containers run the kernel of the host
+
+CONF = json.load(open(os.path.expanduser("~/.config/homelab-status.json")))
+BASE = os.path.expanduser("~/.cache/homelab-trivy")
+ARGS = [a for a in sys.argv[2:] if not a.startswith("--")]
+DRY = "--dry-run" in sys.argv
+
+
+def path(*p):
+    return os.path.join(BASE, *p)
+
+
+def log(msg):
+    print(f"{datetime.now():%F %T} {msg}", flush=True)
+
+
+def sh(*cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError((r.stderr.strip().splitlines() or ["exit code %d" % r.returncode])[-1][:300])
+    return r.stdout
+
+
+def trivy(*args, net=False):
+    return sh("docker", "run", "--rm", "--name", "homelab-trivy", "--user", f"{os.getuid()}:{os.getgid()}",
+              "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "1g",
+              "--network", "bridge" if net else "none",
+              "-v", path("cache") + ":/cache", "-v", path("tmp") + ":/tmp", "-v", path("sbom") + ":/sbom",
+              TRIVY, *args, "--cache-dir", "/cache", "--quiet")
+
+
+def load(p, default):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return default
+
+
+def save(p, data):
+    json.dump(data, open(p + ".tmp", "w"))
+    os.replace(p + ".tmp", p)
+
+
+def accepted():
+    try:
+        rows = [x.split(None, 2) for x in open(os.path.expanduser("~/.config/homelab-trivy-accepted"))]
+    except OSError:
+        return set()
+    return {(x[0], x[1]) for x in rows if len(x) > 1 and not x[0].startswith("#")}
+
+
+# ---------- scan ----------
+def used_images():
+    """image id -> (reference, names of its containers)"""
+    ids = sh("docker", "ps", "-aq").split()
+    out = {}
+    for c in json.loads(sh("docker", "inspect", *ids)) if ids else []:
+        out.setdefault(c["Image"], (c["Config"]["Image"], []))[1].append(c["Name"].lstrip("/"))
+    return out
+
+
+def inventory(image):
+    name = image.split(":")[1] + ".json"
+    if not os.path.exists(path("sbom", name)):
+        try:
+            sh("docker", "save", image, "-o", path("tmp", "image.tar"))
+            trivy("image", "--input", "/tmp/image.tar", "--format", "cyclonedx", "--output", "/sbom/new.tmp",
+                  "--offline-scan", "--skip-java-db-update", "--skip-version-check")
+            os.replace(path("sbom", "new.tmp"), path("sbom", name))
+        finally:
+            for f in os.listdir(path("tmp")):
+                subprocess.run(["rm", "-rf", path("tmp", f)])
+    return name
+
+
+def scan():
+    for d in ("cache", "tmp", "sbom"):
+        os.makedirs(path(d), exist_ok=True)
+    lock = open(path("lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    start, errors = time.time(), 0
+
+    trivy("image", "--download-db-only", net=True)
+    images = used_images()
+    if any(not os.path.exists(path("sbom", i.split(":")[1] + ".json")) for i in images):
+        trivy("image", "--download-java-db-only", net=True)
+    try:
+        req = urllib.request.Request(KEV, headers={"User-Agent": "Mozilla/5.0 homelab-trivy"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            save(path("kev.json"), [v["cveID"] for v in json.load(r)["vulnerabilities"]])
+    except (OSError, ValueError, KeyError) as e:
+        log(f"list of exploited flaws not refreshed: {e}")
+    kev = set(load(path("kev.json"), []))
+    errors += not kev
+    harmless = accepted()
+
+    result = []
+    for image, (ref, names) in sorted(images.items(), key=lambda x: x[1][0]):
+        try:
+            name = inventory(image)
+            data = json.loads(trivy("sbom", "/sbom/" + name, "--format", "json", "--severity", "HIGH,CRITICAL",
+                                    "--skip-db-update", "--skip-java-db-update", "--offline-scan",
+                                    "--skip-version-check"))
+        except (RuntimeError, ValueError, OSError) as e:
+            errors += 1
+            log(f"ERROR {ref}: {e}")
+            continue
+        flaws = {}
+        for r in data.get("Results") or []:
+            for v in r.get("Vulnerabilities") or []:
+                if v["PkgName"].startswith(IGNORE):
+                    continue
+                f = {"id": v["VulnerabilityID"], "pkg": v["PkgName"], "has": v.get("InstalledVersion", ""),
+                     "fix": v.get("FixedVersion", ""), "severity": v["Severity"].lower(),
+                     "exploited": v["VulnerabilityID"] in kev,
+                     "accepted": all((v["VulnerabilityID"], n) in harmless for n in names), "title": v.get("Title", "")}
+                flaws[f["id"], f["pkg"], f["has"]] = f
+        result.append({"image": ref, "names": sorted(names), "flaws": list(flaws.values())})
+    save(path("result.json"), result)
+    for f in os.listdir(path("sbom")):
+        if "sha256:" + f[:-5] not in images:
+            os.remove(path("sbom", f))
+
+    def count(r, sev, fix):
+        return len({f["id"] for f in r["flaws"] if f["severity"] == sev and bool(f["fix"]) == fix})
+    m = ["# TYPE homelab_vuln_images gauge", f"homelab_vuln_images {len(result)}",
+         "# TYPE homelab_vuln_scan_errors gauge", f"homelab_vuln_scan_errors {errors}",
+         "# TYPE homelab_vuln_flaws gauge"]
+    for r in result:
+        for sev in ("critical", "high"):
+            for fix in (True, False):
+                m.append(f'homelab_vuln_flaws{{image="{r["image"]}",name="{",".join(r["names"])}",'
+                         f'severity="{sev}",fix="{"yes" if fix else "no"}"}} {count(r, sev, fix)}')
+    m.append("# TYPE homelab_vuln_exploited gauge")
+    for r in result:
+        cves = {}
+        for f in sorted(r["flaws"], key=lambda f: f["pkg"], reverse=True):
+            if f["exploited"] and not f["accepted"]:
+                cves[f["id"]] = (f["pkg"], bool(f["fix"]))
+        for cve, (pkg, fix) in sorted(cves.items()):
+            m.append(f'homelab_vuln_exploited{{image="{r["image"]}",name="{",".join(r["names"])}",'
+                     f'cve="{cve}",package="{pkg}",fix="{"yes" if fix else "no"}"}} 1')
+    if DRY:
+        print("\n".join(m))
+    else:
+        req = urllib.request.Request(f"{CONF['pushgateway']}/metrics/job/homelab_trivy/machine/{CONF['machine']}",
+                                     ("\n".join(m) + "\n").encode(), method="PUT")
+        urllib.request.urlopen(req, timeout=15).close()
+    log(f"scan: {len(result)}/{len(images)} images, {errors} error(s), {time.time() - start:.0f} s")
+
+
+# ---------- list ----------
+def show():
+    for r in load(path("result.json"), []):
+        if ARGS and not any(ARGS[0] in n for n in r["names"] + [r["image"]]):
+            continue
+        flaws = [f for f in r["flaws"] if f["fix"] or f["exploited"] or "--all" in sys.argv]
+        print(f"\n{', '.join(r['names'])} ({r['image']}): {len(flaws)} shown, {len(r['flaws'])} found")
+        for f in sorted(flaws, key=lambda f: (not f["exploited"], f["severity"], f["id"])):
+            print(f"  {'accepted' if f['exploited'] and f['accepted'] else 'EXPLOITED' if f['exploited'] else f['severity']:9} {f['id']:20} {f['pkg']} {f['has']}"
+                  f" -> {f['fix'] or 'no fix yet'}  {f['title'][:80]}")
+
+
+# ---------- Discord ----------
+def prom(query):
+    url = f"{CONF['prometheus']}/api/v1/query?" + urllib.parse.urlencode({"query": query})
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return [(x["metric"], float(x["value"][1])) for x in json.load(r)["data"]["result"]]
+
+
+def discord(title, text, color, fields=()):
+    if DRY:
+        print(title, text, *(f"\n## {k}\n{v}" for k, v in fields), sep="\n")
+        return
+    hook = re.search(r"webhook_url:\s*[\"']?([^\"'\s]+)", open(os.path.expanduser(CONF["webhook_from"])).read()).group(1)
+    body = {"username": "Homelab Failles", "embeds": [{
+        "title": title, "description": text[:4000], "color": color,
+        "fields": [{"name": k, "value": v[:1024]} for k, v in fields]}]}
+    req = urllib.request.Request(hook, json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "User-Agent": "homelab-trivy/1.0"})
+    urllib.request.urlopen(req, timeout=20).close()
+
+
+def exploited():
+    out = {}
+    for m, _ in prom("homelab_vuln_exploited"):
+        key = f"{m['machine']}|{m['name']}|{m['cve']}"
+        out[key] = (CONF["names"].get(m["machine"], m["machine"]), m["name"], m["cve"], m["package"], m["fix"] == "yes")
+    return out
+
+
+def row(x):
+    machine, name, cve, pkg, fix = x
+    return (f"• **{name}** ({machine}) : [{cve}](https://nvd.nist.gov/vuln/detail/{cve}) dans `{pkg}`, "
+            + ("correctif publié" if fix else "pas encore de correctif"))
+
+
+def notify():
+    seen, now = set(load(path("notified.json"), [])), exploited()
+    new = sorted(set(now) - seen)
+    if new:
+        discord(f"{len(new)} nouvelle(s) faille(s) activement exploitée(s)",
+                "\n".join(row(now[k]) for k in new[:15]) + (f"\n… et {len(new) - 15} autre(s)" if len(new) > 15 else ""),
+                0xE74C3C)
+    if not DRY:
+        save(path("notified.json"), sorted(seen | set(now)))
+    log(f"notify: {len(now)} exploited, {len(new)} new")
+
+
+def report():
+    warn, fields = False, []
+    now = list(exploited().values())
+    fields.append(("🔥 Activement exploitées", "\n".join(map(row, sorted(now)[:6])) + (f"\n… {len(now)} au total" if len(now) > 6 else "")
+                   if now else "✅ aucune"))
+    outdated = {(m["machine"], m["name"]) for m, _ in prom("homelab_docker_update_available")}
+    top = sorted(((v, m) for m, v in prom('homelab_vuln_flaws{severity="critical",fix="yes"} > 0')), key=lambda x: -x[0])
+    can = [(v, m) for v, m in top if any((m["machine"], n) in outdated for n in m["name"].split(","))]
+    wait = [(v, m) for v, m in top if (v, m) not in can]
+
+    def lines(rows):
+        return "\n".join(f"• {m['name']} ({CONF['names'].get(m['machine'], m['machine'])}) : {v:.0f}" for v, m in rows[:10]) \
+            + (f"\n… et {len(rows) - 10} autre(s)" if len(rows) > 10 else "")
+    fields.append(("⬆️ Critiques : une mise à jour est disponible", lines(can) or "✅ rien à mettre à jour"))
+    fields.append(("⏳ Critiques : pas d'image plus récente sous la même étiquette", lines(wait) or "✅ aucune"))
+    fresh = {m["machine"]: v for m, v in prom('push_time_seconds{job="homelab_trivy"}')}
+    errors = {m["machine"]: v for m, v in prom("homelab_vuln_scan_errors")}
+    s = []
+    for k, n in prom_images():
+        ok = time.time() - fresh.get(k, 0) < 2 * 86400 and not errors.get(k)
+        warn |= not ok
+        s.append(f"{'✅' if ok else '⚠️'} {CONF['names'].get(k, k)} : {n:.0f} images analysées")
+    fields.append(("🔎 Analyse", "\n".join(s) or "⚠️ aucune donnée"))
+    warn |= bool(now or can or not s)
+    discord("Failles des conteneurs : " + ("à regarder ⚠️" if warn else "rien à faire ✅"), "",
+            0xE67E22 if warn else 0x2ECC71, fields)
+    log("report printed" if DRY else "report sent")
+
+
+def prom_images():
+    return sorted((m["machine"], v) for m, v in prom("homelab_vuln_images"))
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # "list | head"
+    {"scan": scan, "list": show, "notify": notify, "report": report}[sys.argv[1]]()

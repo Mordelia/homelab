@@ -32,7 +32,7 @@ This repository documents the configuration of my **personal homelab**, using **
 | **Speedtest Tracker** | Running | `docker/speedtest-tracker/` |
 | **Wiki.js** | Running (2 containers) | `docker/wikijs/` |
 | **Vert / Vertd** | Running | `docker/vert/` |
-| **Monitoring** (Prometheus, Grafana, Alertmanager → Discord, cAdvisor, Node Exporter, Blackbox incl. Pi-hole DNS and TLS probes, smartctl-exporter, Pushgateway, Uptime Kuma) | Running (rules: base, SMART, backups, updates, certificates) | `docker/monitoring/` |
+| **Monitoring** (Prometheus, Grafana, Alertmanager → Discord, cAdvisor, Node Exporter, Blackbox incl. Pi-hole DNS and TLS probes, smartctl-exporter, Pushgateway, Uptime Kuma) | Running (rules: base, SMART, backups, updates, certificates, vulnerabilities) | `docker/monitoring/` |
 | **Dozzle** (live container logs of both machines) | Running | `docker/dozzle/` |
 | **CrowdSec** (reads the proxy logs, bans scanners in Nginx Proxy Manager) | Running | `docker/crowdsec/` |
 | **homelab-services** (one list of services feeding every tool) | Script, run on demand | `docker/homelab-services/` |
@@ -128,6 +128,15 @@ The scripts go in `~/bin/` on the NAS (Python 3 + PyYAML), `homelab-services.exa
 | `status` | Daily | Pending apt / Docker updates and reboots, sent to Pushgateway |
 | `cleanup` | Sunday | Removes unused images a registry can give back (never containers or volumes) |
 | `report` | Sunday (NAS only) | Weekly summary on Discord |
+
+`docker/monitoring/scripts/homelab-trivy` looks for known vulnerabilities in the images in use (**Trivy**, pinned by digest, no access to the Docker socket). It shares the configuration file of `homelab-status`:
+
+| Job | When | Content |
+|----------|---------------|-------------|
+| `scan` | Daily | Checks every image used by a container, sent to Pushgateway |
+| `notify` | Daily (NAS only, after the scans) | Discord message for new actively exploited flaws (CISA list) |
+| `report` | Sunday (NAS only) | Weekly summary on Discord |
+| `list [name]` | On demand | Details for one service |
 
 `docker/crowdsec/scripts/crowdsec-npm-sync` runs every minute and copies the CrowdSec bans into Nginx Proxy Manager (`docker/crowdsec/nginx/` goes in its `/data/nginx/custom/`).
 
